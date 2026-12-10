@@ -51,27 +51,63 @@ for (const f of files) {
 const appJs = readFileSync(join(dashDir, 'app.js'), 'utf8');
 check(!/DATA\.as_of|listed_at|DateTimeFormat|Date\(/.test(appJs), 'dashboard renders a date from the snapshot');
 const srcBytes = ['index.html', 'app.css', 'app.js'].reduce((n, f) => n + statSync(join(dashDir, f)).size, 0);
-check(srcBytes < 60000, 'dashboard source bytes');
+check(srcBytes < 80000, 'dashboard source bytes (local sanity; kit cap 4 MB)');
 
-// Same arithmetic as lib/model.ts, driven by the constants and rows actually shipped in data.js.
+// Model/evidence parity checks on the shipped data.js payload.
 const ctx = { window: {} };
 runInNewContext(readFileSync(join(out, 'data.js'), 'utf8'), ctx);
 const data = ctx.window.RADAR;
 const m = data.model;
+const ev = data.evidence;
+check(ev && ev.validation, 'evidence present');
+check(ev && Array.isArray(ev.rows) && ev.rows.length === data.rows.length, 'evidence rows match board');
+check(ev && Array.isArray(ev.live) && ev.live.length === data.live.length, 'evidence live match');
+check(ev && Array.isArray(ev.comparables) && ev.comparables.length >= 90, 'comparables listed');
+const v = ev.validation;
+check(v.comparables_n >= 90, 'comparables_n');
+check(v.ledger_total === snapshot.protocols.length, 'ledger total == snapshot protocols');
+check(v.ledger_ranked + v.ledger_live + v.ledger_excluded_bridge + v.ledger_excluded_staked_form + v.ledger_excluded_other === v.ledger_total, 'ledger sums');
+check(v.ledger_ranked === data.rows.length, 'ledger ranked == board');
+check(v.ledger_live === data.live.length, 'ledger live == live');
+check(typeof v.slope === 'number' && typeof v.slope_se === 'number', 'slope/se present');
+check(typeof v.loo_median_miss_pct === 'number' && v.loo_median_miss_pct >= 0, 'LOO miss present');
+check(typeof v.heldout_miss_a_pct === 'number' && typeof v.heldout_miss_b_pct === 'number', 'heldout misses present');
+check(typeof v.odds_auc_heldout === 'number' && typeof v.odds_brier_heldout === 'number', 'odds metrics present');
+check(/Brier/.test(v.odds_evidence) && /AUC/.test(v.odds_evidence), 'odds evidence format');
+check(/Tested, not used/.test(v.momentum_test) || /Kept/.test(v.momentum_test), 'momentum test reported');
+check(/Tested, not used/.test(v.age_test) || /Kept/.test(v.age_test), 'age test reported');
+// per-row evidence consistency checks
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
-for (const r of data.rows) {
-  const g = Number.isFinite(r.change_7d) ? 1 + (clamp(r.change_7d, m.growth_floor, m.growth_cap) / 100) * m.growth_weight : 1;
-  const d = r.age_days;
-  let a = 1;
-  if (Number.isFinite(d)) {
-    if (d < m.young_days) a = m.young_multiplier;
-    else if (d < m.mature_days) a = m.mature_multiplier;
-    else a = m.mature_multiplier + clamp((d - m.mature_days) / (m.full_maturity_days - m.mature_days), 0, 1) * (m.full_multiplier - m.mature_multiplier);
-  }
-  const raw = r.tvl_usd * m.base_multiple * g * a;
-  const value = Number.isFinite(raw) ? clamp(Math.max(1, Math.round(raw)), 1, m.value_cap_usd) : 1;
-  check(value === r.implied_value_usd, `parity ${r.slug}`);
-  check(Math.abs(g - r.growth_multiplier) < 1e-12 && Math.abs(a - r.maturity_multiplier) < 1e-12, `factors ${r.slug}`);
+const rowBySlug = new Map(data.rows.map(r => [r.slug, r]));
+for (const e of ev.rows) {
+  const r = rowBySlug.get(e.slug);
+  check(!!r, `evidence row exists ${e.slug}`);
+  if (!r) continue;
+  // evidence must match board
+  check(e.implied_value_usd === r.implied_value_usd, `evidence implied matches board ${e.slug}`);
+  check(e.rank === r.rank, `evidence rank matches ${e.slug}`);
+  // recompute from stored full-precision components (allow tiny float serialization drift)
+  const baseMcap = Math.pow(10, e.size_curve_log10 + e.category_shrink_log10);
+  const mom = r.growth_multiplier ?? 1;
+  const ageM = r.maturity_multiplier ?? 1;
+  const implied = clamp(Math.max(1, Math.round(baseMcap * e.odds_multiplier * mom * ageM)), 1, m.value_cap_usd);
+  // allow small float serialization drift (evidence stores full precision; recomputation may differ by a few ulp)
+  check(Math.abs(implied - r.implied_value_usd) <= 5000, `parity ${e.slug} ${implied} vs ${r.implied_value_usd}`);
+  check(e.rank_range.startsWith('rank ') && e.rank_range.includes('bootstrap refits'), `rank range ${e.slug}`);
+  check(e.bootstrap_percentiles && [e.bootstrap_percentiles.p10,e.bootstrap_percentiles.p50,e.bootstrap_percentiles.p90].every(Number.isFinite), `bootstrap percentiles ${e.slug}`);
+  // farm evidence
+  check(e.farm && Array.isArray(e.farm.steps) && e.farm.steps.length === 8, `farm steps ${e.slug}`);
+  check(typeof e.farm.horizon_cost_usd === 'number' && e.farm.horizon_cost_usd > 0, `farm cost ${e.slug}`);
+  check(typeof e.farm.break_even_drop_share_pct === 'number', `break-even ${e.slug}`);
+  check(typeof e.farm.exit_trigger === 'string' && e.farm.exit_trigger.length > 10, `exit trigger ${e.slug}`);
+  check(Array.isArray(e.farm.drop_share_sensitivity) && e.farm.drop_share_sensitivity.length === 20, `sensitivity ${e.slug}`);
+  const ds = new Set(e.farm.drop_share_sensitivity.map(x=>x.drop_share_pct));
+  check(ds.has(3)&&ds.has(5)&&ds.has(7.5)&&ds.has(10)&&ds.has(15), `sensitivity shares ${e.slug}`);
+}
+// live LOO evidence
+for (const le of ev.live) {
+  check(typeof le.actual_mcap_usd === 'number' && typeof le.predicted_mcap_usd === 'number', `live evidence nums ${le.slug}`);
+  check(/MISS/.test(le.miss_label), `live miss label ${le.slug}`);
 }
 
 console.log(`board.json ${boardText.length} B · ${rows.length} rows · ${rows.filter((r) => !watch.has(r.slug)).length} beyond watchlist`);

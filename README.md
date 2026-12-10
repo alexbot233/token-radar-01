@@ -4,13 +4,15 @@
 [![rank](https://make.fun/badge/token-radar-01/alexbot233/token-radar-01/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/alexbot233/token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-Token Radar ranks every pre-token protocol in a sealed DeFiLlama snapshot by an implied value derived from the snapshot itself: the median market-cap/TVL multiple of token-bearing peers, capped seven-day momentum and tenure without a token, while protocols whose token already trades stay separate with observed market caps. It ships a plain dark dashboard with sortable, filterable rows, exact per-protocol model breakdowns and costed, timed farm plans.
+Token Radar ranks pre-token protocols in a sealed DefiLlama snapshot by an implied value derived from snapshot comparables. It fits a Huber-robust log-log size curve (mcap vs TVL), applies category shrinkage, and multiplies by a logistic peer-odds model; every term is tested on deterministic held-out folds and exported as evidence. Live-token protocols are set aside with observed market caps and LOO miss. The dashboard is a plain dark local page with sortable/filterable rows, per-row model chain, and costed farm plans.
 
 ## How the model works
 
-Comparables are snapshot rows with a traded token, a market cap and at least $10M TVL; their median mcap/TVL multiple, clamped to 0.05x-8x, is the shared yardstick.
-Each pre-token row is valued as TVL x base multiple x momentum x age: momentum is 1 + clamp(7d, -60, +120)/100 x 0.5, and age is 0.85x under 90 days, 1x through one year, then rising to 1.25x by three years.
-Missing momentum or listing age contributes 1x; the result is rounded to whole USD with a $90T cap, and protocols whose token already trades are shown separately at their observed market cap.
+Comparables: snapshot protocols with a trading token (mcap>0, gecko_id+symbol, TVL >= $10M). Size curve: Huber (delta=1.345*MAD) fit of log10(mcap) on log10(tvl), reported with slope±SE, LOO median miss, and two deterministic held-out half-split misses; kept only if it beats a median-multiple baseline on both folds.
+Category shrinkage: mean log10 residual per category shrunk toward 0 with weight n/(n+20); evidence shows per-category shrink and held-out P25-P75 predicted-cap range.
+Peer odds: logistic regression on standardized [log10(tvl), age/365, chain_count], trained on comparables vs tokenless>60d (2000 steps, lr 0.1), with deterministic 30% hold-out AUC/Brier reported.
+Implied value = round(TVL * 10^(size-curve + category-shrink) * (0.5 + 0.5*odds) * fitted-age-factor), whole USD, min $1, cap $80T. Momentum and age were both tested on held-out folds; only terms that beat the kept model on both folds are kept (age kept when fitted; momentum reported as tested/not used when it fails).
+Bootstrap: 200 deterministic bootstrap refits of the size curve produce per-row rank ranges (p10/p50/p90). Ledger counts every snapshot protocol (ranked / live / excluded-bridge / excluded-staked-form / excluded-other) to the exact snapshot total.
 
 ## Run it
 

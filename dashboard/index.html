@@ -3,14 +3,227 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<title>Token Radar · pre-token implied value board</title>
+<meta name="color-scheme" content="light">
+<title>Token Radar — Evidence Dossier</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<a class="skip" href="#board">Skip to the board</a>
-<main id="board" tabindex="-1" aria-busy="true"></main>
-<noscript><p class="noscript">This radar renders from the local data file. Enable JavaScript to read the board.</p></noscript>
+<div class="wrap">
+<header class="site-head">
+<div class="brand-row">
+<div class="brand">
+<p class="brand-title">Token Radar</p>
+<p class="brand-sub">Pre-token implied value dossier</p>
+</div>
+<div class="head-meta" id="headMeta"></div>
+</div>
+<nav class="tabs" aria-label="Primary views">
+<button class="tab-btn" type="button" data-tab="detail">Detail</button>
+<button class="tab-btn" type="button" data-tab="board">Board</button>
+<button class="tab-btn" type="button" data-tab="ledger">Ledger</button>
+<button class="tab-btn" type="button" data-tab="live">Live tokens</button>
+<button class="tab-btn" type="button" data-tab="model">Model &amp; validation</button>
+</nav>
+</header>
+<main>
+<!-- DETAIL (cover) -->
+<section class="tab-panel" id="panel-detail">
+<div class="detail-head">
+<div class="detail-title-block">
+<p class="eyebrow">Protocol dossier</p>
+<h1 class="proto-name" id="dName"></h1>
+<div class="proto-tags" id="dTags"></div>
+<p class="proto-meta" id="dMeta"></p>
+</div>
+<div class="implied-card">
+<p class="implied-label">Implied value</p>
+<p class="implied-value" id="dImplied"></p>
+<p class="implied-sub" id="dImpliedSub"></p>
+<div class="implied-ranges" id="dRanges"></div>
+<p class="verified"><span aria-hidden="true">✓</span> recomputed in this browser</p>
+</div>
+</div>
+<div class="grid-2">
+<section class="card">
+<h2 class="card-title">How the figure is made</h2>
+<p class="card-intro">Each step is derived from the snapshot. The running figure is shown after every operation; the evidence column shows the source of that step.</p>
+<div class="chain" id="dChain"></div>
+<div class="tested-note" id="dTested"></div>
+</section>
+<section class="card">
+<h2 class="card-title">Nearest priced peers — what the market pays for protocols like this</h2>
+<p class="card-intro">Same-category live tokens with market caps, compared to the leave-one-out model prediction for that protocol shape.</p>
+<div class="table-scroll">
+<table class="data-table peers-table">
+<thead>
+<tr>
+<th>Token</th>
+<th>Category</th>
+<th class="num">TVL</th>
+<th class="num">Market cap</th>
+<th class="num">Cap/TVL</th>
+<th class="num">Held-out model</th>
+<th>Miss</th>
+</tr>
+</thead>
+<tbody id="dPeers"></tbody>
+</table>
+</div>
+<p class="footnote">Held-out model = leave-one-out prediction (the model was refit without that peer in the same fold logic used for validation). Miss is <span class="mono">|held-out prediction ÷ actual market cap − 1|</span>.</p>
+</section>
+</div>
+<section class="card card-wide">
+<h2 class="card-title">On the size curve</h2>
+<div class="chart-wrap" id="dChart"></div>
+<p class="chart-caption" id="dChartCaption"></p>
+</section>
+<section class="card card-wide">
+<h2 class="card-title">Farm verdict</h2>
+<div class="verdict-row">
+<span class="verdict-badge" id="dVerdictBadge"></span>
+<p class="verdict-text" id="dVerdictText"></p>
+</div>
+<div class="metrics-row" id="dMetrics"></div>
+<div class="sens-block">
+<p class="sens-title">Sensitivity — net after T-bill by drop share and deposit</p>
+<div class="table-scroll">
+<table class="sens-table" id="dSensTable"></table>
+</div>
+</div>
+<ul class="break-list" id="dBreakList"></ul>
+</section>
+<section class="card card-wide">
+<h2 class="card-title">Farm plan — <span id="dFarmCount"></span> steps · Costed on <span id="dFarmChain"></span></h2>
+<div class="table-scroll">
+<table class="data-table farm-table">
+<thead>
+<tr>
+<th class="num">Step</th>
+<th>When</th>
+<th>What to do</th>
+<th>Cost</th>
+<th>Hands-on</th>
+<th class="num">Tx</th>
+</tr>
+</thead>
+<tbody id="dFarmSteps"></tbody>
+</table>
+</div>
+</section>
+<section class="card card-wide">
+<h2 class="card-title">Ledger — every protocol accounted for</h2>
+<div class="ledger-strip" id="dLedgerStrip"></div>
+<p class="footnote" id="dLedgerNote"></p>
+</section>
+</section>
+<!-- BOARD -->
+<section class="tab-panel" id="panel-board" hidden>
+<div class="panel-head">
+<div>
+<p class="eyebrow">Ranked board</p>
+<h2 class="panel-title">Pre-token protocols ranked by implied value</h2>
+<p class="panel-intro">Implied values are recomputed in this browser from the shipped snapshot data. Click a row to open its dossier.</p>
+</div>
+<div class="controls">
+<label class="field">
+<span class="field-label">Search</span>
+<input id="bSearch" type="search" placeholder="name, slug, chain…" autocomplete="off">
+</label>
+<label class="field">
+<span class="field-label">Category</span>
+<select id="bCategory"><option value="">All categories</option></select>
+</label>
+<label class="field check-field">
+<span class="field-label">Watchlist</span>
+<span class="check-row"><input id="bWatch" type="checkbox"> <span>Only watchlist</span></span>
+</label>
+</div>
+</div>
+<p class="result-count" id="bCount"></p>
+<div class="table-scroll card-table">
+<table class="data-table board-table">
+<thead>
+<tr>
+<th class="num sortable" data-sort="rank">Rank</th>
+<th class="sortable" data-sort="name">Protocol</th>
+<th class="sortable" data-sort="category">Category</th>
+<th class="num sortable" data-sort="tvl_usd">TVL</th>
+<th class="num sortable" data-sort="implied_value_usd">Implied value</th>
+<th class="num sortable" data-sort="odds">Odds</th>
+<th class="sortable" data-sort="rank_range">Rank range</th>
+</tr>
+</thead>
+<tbody id="bBody"></tbody>
+</table>
+</div>
+</section>
+<!-- LEDGER -->
+<section class="tab-panel" id="panel-ledger" hidden>
+<div class="panel-head">
+<div>
+<p class="eyebrow">Ledger</p>
+<h2 class="panel-title">Every protocol accounted for</h2>
+<p class="panel-intro" id="lIntro"></p>
+</div>
+</div>
+<div class="ledger-strip" id="lStrip"></div>
+<div class="table-scroll card-table">
+<table class="data-table">
+<thead>
+<tr>
+<th>Protocol</th>
+<th>Category</th>
+<th>Bucket</th>
+<th>Reason</th>
+<th class="num">TVL</th>
+</tr>
+</thead>
+<tbody id="lBody"></tbody>
+</table>
+</div>
+</section>
+<!-- LIVE -->
+<section class="tab-panel" id="panel-live" hidden>
+<div class="panel-head">
+<div>
+<p class="eyebrow">Live tokens</p>
+<h2 class="panel-title">Protocols whose token already trades</h2>
+<p class="panel-intro">These are set aside (not ranked). Held-out model is a leave-one-out prediction on the size+category model; miss compares that prediction to the actual market cap.</p>
+</div>
+</div>
+<div class="table-scroll card-table">
+<table class="data-table">
+<thead>
+<tr>
+<th>Token</th>
+<th>Category</th>
+<th class="num">TVL</th>
+<th class="num">Market cap</th>
+<th class="num">Cap/TVL</th>
+<th class="num">Held-out model</th>
+<th>Miss</th>
+</tr>
+</thead>
+<tbody id="liveBody"></tbody>
+</table>
+</div>
+</section>
+<!-- MODEL -->
+<section class="tab-panel" id="panel-model" hidden>
+<div class="panel-head">
+<div>
+<p class="eyebrow">Model &amp; validation</p>
+<h2 class="panel-title">How the numbers are produced</h2>
+<p class="panel-intro">Validation is computed from the snapshot and reported below. The dashboard recomputes the same implied-value arithmetic from <span class="mono">data.js</span> in your browser.</p>
+</div>
+</div>
+<div class="model-grid" id="mGrid"></div>
+</section>
+</main>
+<footer class="site-foot">
+<p>Token Radar — deterministic offline dashboard. Snapshot data is bundled in <span class="mono">data.js</span>. No network requests.</p>
+</footer>
+</div>
 <script src="../data.js"></script>
 <script src="app.js"></script>
 </body>
