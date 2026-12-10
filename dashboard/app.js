@@ -381,14 +381,18 @@ blocks.push(block('Size curve (comparables)', '<div class="kv">'
 + kvRow('Held-out miss (B fit → A test)', fmtNum(V.heldout_miss_b_pct, 4) + '% (baseline ' + fmtNum(V.baseline_heldout_miss_b_pct, 4) + '%)')
 + kvRow('Multiple clamp', fmtNum(m.multiple_floor, 2) + 'x – ' + fmtNum(m.multiple_ceiling, 2) + 'x')
 + '</div><p class="card-note">The size curve is fit on live comparables (token trades, mcap &gt; 0, TVL ≥ $10M). Held-out misses are deterministic 50/50 slug-hash splits. The curve is kept only if it beats the plain median-multiple baseline on both held-out halves.</p>'));
+const oddsModelLabel = V.odds_model_kept ? ('Logistic regression (standardized features), 2,000 gradient steps, lr 0.1, L2 0.1 — ' + esc(V.odds_model_kept)) : 'Logistic regression (standardized log TVL, age years, chain count), 2,000 gradient steps, lr 0.1, L2 0.1';
+const baseOdds = (V.odds_auc_base_heldout != null) ? (' · base 3-feature AUC hold ' + fmtNum(V.odds_auc_base_heldout, 4) + ' / Brier ' + fmtNum(V.odds_brier_base_heldout, 4)) : '';
+const extOdds = (V.odds_auc_extended_heldout != null) ? (' · extended AUC hold ' + fmtNum(V.odds_auc_extended_heldout, 4) + ' / Brier ' + fmtNum(V.odds_brier_extended_heldout, 4)) : '';
 blocks.push(block('Token-odds model', '<div class="kv">'
-+ kvRow('Model', 'Logistic regression (standardized log TVL, age years, chain count), 2k steps, lr 0.1, L2 0.1', true)
++ kvRow('Model', oddsModelLabel, true)
 + kvRow('Positives / negatives', esc(String(V.odds_positives == null ? '' : V.odds_positives)) + ' tokened comparables / ' + esc(String(V.odds_negatives == null ? '' : V.odds_negatives)) + ' tokenless &gt;60d')
 + kvRow('AUC (held-out / train)', fmtNum(V.odds_auc_heldout, 4) + ' / ' + fmtNum(V.odds_auc_train, 4))
 + kvRow('Brier (held-out / train)', fmtNum(V.odds_brier_heldout, 4) + ' / ' + fmtNum(V.odds_brier_train, 4))
++ kvRow('Model comparison', 'held-out first: ' + esc(baseOdds.replace(/^ · /,'')) + esc(extOdds), true)
 + kvRow('Evidence', esc(V.odds_evidence || ''), true)
 + kvRow('Odds multiplier', '0.5 + 0.5 × odds (bounds the discount; never zeroes a protocol)')
-+ '</div><p class="card-note">The odds model estimates P(a peer cohort records a token) from snapshot features only. It is a discount factor, not a certainty.</p>'));
++ '</div><p class="card-note">The odds model estimates P(a peer cohort records a token) from snapshot features only. Extended features (category token-rate signal shrunk n/(n+20), 7d momentum clamp, age&lt;365d, TVL&lt;$50M) are tested against the base 3-feature model on the same deterministic 30% held-out split and kept only if held-out AUC is not worse.</p>'));
 blocks.push(block('Tested, not used / kept', '<div class="kv">'
 + kvRow('7-day momentum', esc(V.momentum_test || ''), true)
 + kvRow('No-token age', esc(V.age_test || ''), true)
@@ -645,8 +649,8 @@ evidence: '10^(' + fmtNum(ev.size_curve_log10, 4) + ' + ' + fmtNum(ev.category_s
 {
 label: '× token odds',
 value: '× ' + fmtNum(oddsMult, 4) + ' → ' + fmtUsd(afterOdds),
-note: 'Odds that a peer cohort records a token, from a logistic model (log TVL, age, chain count). Multiplier = 0.5 + 0.5 × odds (discount, never zero).',
-evidence: 'odds ' + fmtNum(odds * 100, 2) + '% · Brier hold/train ' + fmtNum(V.odds_brier_heldout, 3) + '/' + fmtNum(V.odds_brier_train, 3) + ' · AUC hold/train ' + fmtNum(V.odds_auc_heldout, 3) + '/' + fmtNum(V.odds_auc_train, 3)
+note: 'Odds that a peer cohort records a token, from a logistic model (snapshot features only). Multiplier = 0.5 + 0.5 × odds (discount, never zero).',
+evidence: (V.odds_evidence ? esc(V.odds_evidence) : ('odds ' + fmtNum(odds * 100, 2) + '% · Brier ' + fmtNum(V.odds_brier_heldout, 3) + '/' + fmtNum(V.odds_brier_train, 3) + ' · AUC ' + fmtNum(V.odds_auc_heldout, 3) + '/' + fmtNum(V.odds_auc_train, 3)))
 },
 {
 label: '= implied value',
@@ -742,10 +746,16 @@ else { verdict = 'MARGINAL'; cls = 'verdict-marginal'; }
 dVerdictBadge.textContent = verdict;
 dVerdictBadge.className = 'verdict-badge ' + cls;
 const netPerHourText = (netPerHour >= 0 ? '+' : '−') + '$' + Math.abs(netPerHour).toFixed(2) + '/hr';
+const modelledDrop = (function(){
+  const t = String(f.exit_trigger || '');
+  const m = t.match(/below\s+(-?\d+(?:\.\d+)?)%\s+\(([^)]+)\)/);
+  if (m) return 'Modelled drop: ' + m[1] + '% 7d stress threshold (' + m[2] + ').';
+  return 'Modelled drop: ' + t;
+})();
 dVerdictText.textContent = verdict + ' vs T-bill carry. Ref $10k / ' + f.horizon_weeks + 'w: horizon cost $' + horizonCost.toFixed(2)
 + ' + T-bill carry $' + tbillCarry.toFixed(2) + ' = $' + totalDrag.toFixed(2) + ' drag. Break-even drop share ' + breakEvenPct.toFixed(2)
 + '% of deposit. Base case (5% drop share) net ' + (baseNet >= 0 ? '+' : '−') + '$' + Math.abs(baseNet).toFixed(2)
-+ ' (' + netPerHourText + ' hands-on). Not financial advice; uses snapshot-implied costs only.';
++ ' (' + netPerHourText + ' hands-on). ' + modelledDrop + ' Not financial advice; uses snapshot-implied costs only.';
 }
 function renderFarmSteps(row, ev) {
 const dFarmSteps = document.getElementById('dFarmSteps');
@@ -815,6 +825,11 @@ const tbillCarry = refDeposit * 0.009231 * (f.horizon_weeks / 52);
 const totalDrag = f.horizon_cost_usd + tbillCarry;
 const breakEvenPct = (totalDrag / refDeposit) * 100;
 const items = [];
+const dropMatch = String(f.exit_trigger || '').match(/below\s+(-?\d+(?:\.\d+)?)%\s+\(([^)]+)\)/);
+const modelledDropLine = dropMatch
+  ? ('Modelled drop: ' + dropMatch[1] + '% 7d stress threshold (' + dropMatch[2] + ').')
+  : ('Modelled drop: ' + String(f.exit_trigger || 'n/a'));
+items.push(modelledDropLine);
 items.push('Break-even drop share (net of horizon cost + T-bill carry, $10k ref): ' + breakEvenPct.toFixed(3) + '% of deposit (= $' + totalDrag.toFixed(2) + ' on $10,000 over ' + f.horizon_weeks + ' weeks).');
 items.push('Horizon cost: $' + f.horizon_cost_usd.toFixed(2) + ' (gas $' + fmtNum(f.gas_per_tx_usd, 2) + '/tx on ' + f.cheapest_chain + ', ' + f.horizon_weeks + ' weeks, incl. protocol/swap fees).');
 items.push('T-bill carry foregone (4.8% ann., $10k, ' + f.horizon_weeks + 'w): $' + tbillCarry.toFixed(2) + '.');

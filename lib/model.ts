@@ -170,9 +170,14 @@ export interface ModelValidation {
   odds_auc_train: number;
   odds_brier_heldout: number;
   odds_brier_train: number;
+  odds_auc_base_heldout: number;
+  odds_brier_base_heldout: number;
+  odds_auc_extended_heldout: number;
+  odds_brier_extended_heldout: number;
   odds_positives: number;
   odds_negatives: number;
   odds_evidence: string;
+  odds_model_kept: string;
   momentum_test: string;
   age_test: string;
   ledger_total: number;
@@ -507,11 +512,26 @@ function sigmoid(x: number): number {
   const z = Math.exp(x); return z / (1 + z);
 }
 
-function featureVector(p: Protocol, asOf: string): number[] {
+function featureVectorBase(p: Protocol, asOf: string): number[] {
   const age = ageDays(p.listed_at, asOf);
   const ageYears = (age === null ? 365 : age) / 365;
   const chains = Math.max(1, (p.chains || []).length);
   return [Math.log10(Math.max(1, p.tvl_usd)), ageYears, chains];
+}
+
+function categoryTokenSignal(p: Protocol, catRate: Map<string, number>, globalRate: number): number {
+  return catRate.get(categoryKey(p)) ?? globalRate;
+}
+
+function featureVectorExtended(p: Protocol, asOf: string, catRate: Map<string, number>, globalRate: number): number[] {
+  const base = featureVectorBase(p, asOf);
+  const age = ageDays(p.listed_at, asOf);
+  const ageYears = (age === null ? 365 : age) / 365;
+  const momentum = p.change_7d === null || !Number.isFinite(p.change_7d) ? 0 : clamp(p.change_7d, -60, 120) / 100;
+  const ageBucket = ageYears < 1 ? 1 : 0; // age < 365d
+  const tvlBucket = p.tvl_usd < 50_000_000 ? 1 : 0;
+  const catSignal = categoryTokenSignal(p, catRate, globalRate);
+  return [...base, momentum, ageBucket, tvlBucket, catSignal];
 }
 
 function fitLogistic(points: { x: number[]; y: number }[], lr: number, steps: number): LogisticModel {
@@ -562,44 +582,99 @@ function aucBrier(points: { p: number; y: number }[]): { auc: number; brier: num
   return { auc, brier };
 }
 
-function buildOddsModel(protocols: Protocol[], asOf: string): {
-  model: LogisticModel; aucHold: number; aucTrain: number; brierHold: number; brierTrain: number; positives: number; negatives: number; evidence: string;
-} {
+interface OddsBuild {
+  model: LogisticModel; aucHold: number; aucTrain: number; brierHold: number; brierTrain: number;
+  positives: number; negatives: number; evidence: string; featureNames: string[]; kept: string; extendedTried: boolean;
+  baseAucHold: number; baseAucTrain: number; baseBrierHold: number; baseBrierTrain: number;
+  extAucHold: number; extAucTrain: number; extBrierHold: number; extBrierTrain: number;
+}
+
+function buildOddsModel(protocols: Protocol[], asOf: string): OddsBuild {
   const positives = protocols.filter(isComparable);
-  // negatives: tokenless, older than 60d (if age known) OR age unknown but watchlisted? No - use tokenless older than 60d.
+  // negatives: tokenless, older than 60d (age known) - deterministic, no names.
   const negatives = protocols.filter((p) => {
     if (hasToken(p)) return false;
     const age = ageDays(p.listed_at, asOf);
     return age !== null && age > 60;
   });
-  const all: { slug: string; x: number[]; y: number }[] = [];
-  for (const p of positives) all.push({ slug: p.slug, x: featureVector(p, asOf), y: 1 });
-  for (const p of negatives) all.push({ slug: p.slug, x: featureVector(p, asOf), y: 0 });
-  // deterministic 30% holdout by slug hash
-  const train = all.filter((p) => hash01('odds:' + p.slug) >= 0.30);
-  const hold = all.filter((p) => hash01('odds:' + p.slug) < 0.30);
-  const model = fitLogistic(train.map((p) => ({ x: p.x, y: p.y })), 0.1, 2_000);
-  const trainPts = train.map((p) => ({ p: predictLogistic(model, p.x), y: p.y }));
-  const holdPts = hold.map((p) => ({ p: predictLogistic(model, p.x), y: p.y }));
-  const tr = aucBrier(trainPts);
-  const ho = aucBrier(holdPts);
-  // evidence: peer cohort aged 0-1y token rate among tokenless+comps considered as peers (token-bearing among all protocols in 0-1y window where age known)
-  // "39% of peers aged 0–1y record a token (n=132)" style: among protocols with known age 0-365d that are either comparable or tokenless, what fraction have a token?
+
+  // category one-hot-as-signal: per-category token rate among (comparable + tokenless-known-age) peers,
+  // shrunk by n/(n+20) toward the global rate. Computed from all eligible peers (deterministic).
+  const catCounts = new Map<string, { tok: number; total: number }>();
+  let gTok = 0, gTot = 0;
+  for (const p of protocols) {
+    if (isComparable(p)) {
+      const k = categoryKey(p); const c = catCounts.get(k) ?? { tok: 0, total: 0 }; c.tok++; c.total++; catCounts.set(k, c); gTok++; gTot++;
+    } else if (!hasToken(p)) {
+      const age = ageDays(p.listed_at, asOf);
+      if (age !== null && age > 60) { const k = categoryKey(p); const c = catCounts.get(k) ?? { tok: 0, total: 0 }; c.total++; catCounts.set(k, c); gTot++; }
+    }
+  }
+  const globalRate = gTot > 0 ? gTok / gTot : 0.5;
+  const catRate = new Map<string, number>();
+  for (const [k, c] of catCounts.entries()) {
+    const raw = c.total > 0 ? c.tok / c.total : globalRate;
+    catRate.set(k, (raw * c.total + globalRate * SHRINK_K) / (c.total + SHRINK_K));
+  }
+
+  function makeRows(feat: (p: Protocol) => number[]): { slug: string; x: number[]; y: number }[] {
+    const all: { slug: string; x: number[]; y: number }[] = [];
+    for (const p of positives) all.push({ slug: p.slug, x: feat(p), y: 1 });
+    for (const p of negatives) all.push({ slug: p.slug, x: feat(p), y: 0 });
+    return all;
+  }
+
+  function evalModel(all: { slug: string; x: number[]; y: number }[]) {
+    const train = all.filter((p) => hash01('odds:' + p.slug) >= 0.30);
+    const hold = all.filter((p) => hash01('odds:' + p.slug) < 0.30);
+    const model = fitLogistic(train.map((p) => ({ x: p.x, y: p.y })), 0.1, 2000);
+    const trainPts = train.map((p) => ({ p: predictLogistic(model, p.x), y: p.y }));
+    const holdPts = hold.map((p) => ({ p: predictLogistic(model, p.x), y: p.y }));
+    const tr = aucBrier(trainPts);
+    const ho = aucBrier(holdPts);
+    const fullModel = fitLogistic(all.map((p) => ({ x: p.x, y: p.y })), 0.1, 2000);
+    return { model: fullModel, aucHold: ho.auc, aucTrain: tr.auc, brierHold: ho.brier, brierTrain: tr.brier };
+  }
+
+  const baseRows = makeRows((p) => featureVectorBase(p, asOf));
+  const extRows = makeRows((p) => featureVectorExtended(p, asOf, catRate, globalRate));
+  const base = evalModel(baseRows);
+  const ext = evalModel(extRows);
+
+  const extWins = ext.aucHold >= base.aucHold; // keep extended only if not worse
+  const chosen = extWins ? ext : base;
+  const chosenName = extWins ? 'extended' : 'base-3-feature';
+  const kept = extWins
+    ? `kept extended (log10 TVL, age/365, chain count, 7d momentum clamp, age<365d, TVL<$50M, category token-rate signal shrunk n/(n+20))`
+    : `kept base 3-feature model (extended features tested, not used: held-out AUC ${ext.aucHold.toFixed(4)} / Brier ${ext.brierHold.toFixed(4)} vs base AUC ${base.aucHold.toFixed(4)} / Brier ${base.brierHold.toFixed(4)})`;
+
+  // peer cohort evidence: among protocols with known age 0-365d that are comparable or tokenless, what fraction have a token?
   const peers01: { token: boolean }[] = [];
   for (const p of protocols) {
     const age = ageDays(p.listed_at, asOf);
     if (age === null || age < 0 || age > 365) continue;
     if (isComparable(p)) peers01.push({ token: true });
     else if (!hasToken(p)) peers01.push({ token: false });
-    // has token but not comparable (small tvl/no mcap) -> skip to be clean
   }
   const peerN = peers01.length;
   const peerRate = peerN > 0 ? Math.round((peers01.filter((p) => p.token).length / peerN) * 100) : 0;
-  const evidence = `${peerRate}% of peers aged 0-1y record a token (n=${peerN}) · Brier ${ho.brier.toFixed(3)}/${tr.brier.toFixed(3)} · AUC ${ho.auc.toFixed(3)}/${tr.auc.toFixed(3)}`;
-  // also fit a full model for scoring? use train model (as specified "deterministic held-out 30% split" reported; we can use full-train fit for actual scoring for stability - but be transparent; better use the model fit on train and report it, consistent). We'll use model fit on all data for scoring but report holdout metrics. Actually better to keep it simple: score with the trained model (train split) and report both.
-  // Use full fit for scoring:
-  const fullModel = fitLogistic(all.map((p) => ({ x: p.x, y: p.y })), 0.1, 2_000);
-  return { model: fullModel, aucHold: ho.auc, aucTrain: tr.auc, brierHold: ho.brier, brierTrain: tr.brier, positives: positives.length, negatives: negatives.length, evidence };
+  // held-out numbers first, as requested
+  const evidence = `${peerRate}% of peers aged 0-1y record a token (n=${peerN}) · Brier ${chosen.brierHold.toFixed(3)}/${chosen.brierTrain.toFixed(3)} · AUC ${chosen.aucHold.toFixed(3)}/${chosen.aucTrain.toFixed(3)}`;
+
+  return {
+    model: chosen.model,
+    aucHold: chosen.aucHold, aucTrain: chosen.aucTrain,
+    brierHold: chosen.brierHold, brierTrain: chosen.brierTrain,
+    positives: positives.length, negatives: negatives.length,
+    evidence,
+    featureNames: extWins
+      ? ['log10_tvl','age_years','chain_count','momentum_clamped','age_lt_1y','tvl_lt_50m','category_token_signal']
+      : ['log10_tvl','age_years','chain_count'],
+    kept,
+    extendedTried: true,
+    baseAucHold: base.aucHold, baseAucTrain: base.aucTrain, baseBrierHold: base.brierHold, baseBrierTrain: base.brierTrain,
+    extAucHold: ext.aucHold, extAucTrain: ext.aucTrain, extBrierHold: ext.brierHold, extBrierTrain: ext.brierTrain,
+  };
 }
 
 function momentumMultiplier(change7d: number | null): number {
@@ -821,7 +896,9 @@ export function farmSteps(p: Protocol, age: number | null, farmEv?: FarmEvidence
   });
 }
 
-function scoreProtocol(p: Protocol, asOf: string, fit: FitResult, catInfo: Map<string, CategoryInfo>, oddsModel: LogisticModel): {
+type FeatureFn = (p: Protocol) => number[];
+
+function scoreProtocol(p: Protocol, asOf: string, fit: FitResult, catInfo: Map<string, CategoryInfo>, oddsModel: LogisticModel, feat: FeatureFn): {
   implied: number; sizeMultiple: number; sizeLog10: number; catShrink: number; catN: number; valueIfLaunch: number; odds: number; oddsMult: number;
 } {
   const sizeLog10 = predictLog10Mcap(fit, p.tvl_usd);
@@ -832,14 +909,14 @@ function scoreProtocol(p: Protocol, asOf: string, fit: FitResult, catInfo: Map<s
   const catShrink = ci ? ci.shrink : 0;
   const catN = ci ? ci.n : 0;
   const valueIfLaunch = clamp(Math.pow(10, sizeLog10 + catShrink), 1, VALUE_CAP_USD);
-  const odds = predictLogistic(oddsModel, featureVector(p, asOf));
+  const odds = predictLogistic(oddsModel, feat(p));
   const oddsMult = 0.5 + 0.5 * odds;
   const implied = clamp(Math.max(1, Math.round(valueIfLaunch * oddsMult)), 1, VALUE_CAP_USD);
   return { implied, sizeMultiple, sizeLog10, catShrink, catN, valueIfLaunch, odds, oddsMult };
 }
 
 // For testing alternative multipliers (momentum/age) - returns median miss on held-out comps when used as mcap predictors
-function testMultiplierOnFolds(comps: Protocol[], asOf: string, fit: FitResult, catInfo: Map<string, CategoryInfo>, oddsModel: LogisticModel, kind: 'momentum' | 'age' | 'none'): { a: number; b: number } {
+function testMultiplierOnFolds(comps: Protocol[], asOf: string, fit: FitResult, catInfo: Map<string, CategoryInfo>, oddsModel: LogisticModel, feat: FeatureFn, kind: 'momentum' | 'age' | 'none'): { a: number; b: number } {
   // evaluate as predictor of actual mcap on held-out halves: apply multiplier to the predicted value_if_launch*oddsMult
   const A = comps.filter((p) => hash01(p.slug) < 0.5);
   const B = comps.filter((p) => hash01(p.slug) >= 0.5);
@@ -853,7 +930,7 @@ function testMultiplierOnFolds(comps: Protocol[], asOf: string, fit: FitResult, 
     const actual: number[] = []; const pred: number[] = [];
     for (const p of test) {
       const base = Math.pow(10, predictLog10Mcap(f, p.tvl_usd) + (ci.get(categoryKey(p)) ?? 0));
-      const odds = predictLogistic(oddsModel, featureVector(p, asOf));
+      const odds = predictLogistic(oddsModel, feat(p));
       let mult = 0.5 + 0.5 * odds;
       if (kind === 'momentum') mult *= momentumMultiplier(p.change_7d);
       if (kind === 'age') mult *= maturityMultiplier(ageDays(p.listed_at, asOf));
@@ -882,14 +959,27 @@ export function buildRadar(snapshot: Snapshot): RadarBuild {
 
   // odds
   const odds = buildOddsModel(snapshot.protocols, snapshot.as_of);
+  // precompute category token-rate signal (same deterministic rule as buildOddsModel)
+  const _catCounts = new Map<string, { tok: number; total: number }>();
+  let _gTok = 0, _gTot = 0;
+  for (const pp of snapshot.protocols) {
+    if (isComparable(pp)) { const k = categoryKey(pp); const c = _catCounts.get(k) ?? { tok: 0, total: 0 }; c.tok++; c.total++; _catCounts.set(k, c); _gTok++; _gTot++; }
+    else if (!hasToken(pp)) { const age = ageDays(pp.listed_at, snapshot.as_of); if (age !== null && age > 60) { const k = categoryKey(pp); const c = _catCounts.get(k) ?? { tok: 0, total: 0 }; c.total++; _catCounts.set(k, c); _gTot++; } }
+  }
+  const _globalRate = _gTot > 0 ? _gTok / _gTot : 0.5;
+  const _catRate = new Map<string, number>();
+  for (const [k, c] of _catCounts.entries()) { const raw = c.total > 0 ? c.tok / c.total : _globalRate; _catRate.set(k, (raw * c.total + _globalRate * SHRINK_K) / (c.total + SHRINK_K)); }
+  const feat = (p: Protocol) => odds.featureNames.length === 3
+    ? featureVectorBase(p, snapshot.as_of)
+    : featureVectorExtended(p, snapshot.as_of, _catRate, _globalRate);
 
   // category shrinkage (from all comparables using kept fit)
   const catInfo = buildCategoryInfo(comps, keptFit);
 
   // test momentum/age
-  const baseTest = testMultiplierOnFolds(comps, snapshot.as_of, keptFit, catInfo, odds.model, 'none');
-  const momTest = testMultiplierOnFolds(comps, snapshot.as_of, keptFit, catInfo, odds.model, 'momentum');
-  const ageTest = testMultiplierOnFolds(comps, snapshot.as_of, keptFit, catInfo, odds.model, 'age');
+  const baseTest = testMultiplierOnFolds(comps, snapshot.as_of, keptFit, catInfo, odds.model, feat, 'none');
+  const momTest = testMultiplierOnFolds(comps, snapshot.as_of, keptFit, catInfo, odds.model, feat, 'momentum');
+  const ageTest = testMultiplierOnFolds(comps, snapshot.as_of, keptFit, catInfo, odds.model, feat, 'age');
   // "beats kept model on both held-out folds" => miss is lower on both
   const momKeeps = momTest.a < baseTest.a && momTest.b < baseTest.b;
   const ageKeeps = ageTest.a < baseTest.a && ageTest.b < baseTest.b;
@@ -952,7 +1042,7 @@ export function buildRadar(snapshot: Snapshot): RadarBuild {
   interface Scored { p: Protocol; ev: Omit<RowEvidence, 'rank'|'rank_low'|'rank_high'|'rank_range'|'bootstrap_percentiles'>; implied: number; farm: FarmEvidence; }
   const scored: Scored[] = [];
   for (const p of rankedProtocols) {
-    const sc = scoreProtocol(p, snapshot.as_of, keptFit, catInfo, odds.model);
+    const sc = scoreProtocol(p, snapshot.as_of, keptFit, catInfo, odds.model, feat);
     let implied = sc.implied;
     // apply momentum/age only if they passed the fold test (per spec)
     const momMult = useMomentum ? momentumMultiplier(p.change_7d) : 1;
@@ -1123,9 +1213,14 @@ export function buildRadar(snapshot: Snapshot): RadarBuild {
       odds_auc_train: +odds.aucTrain.toFixed(6),
       odds_brier_heldout: +odds.brierHold.toFixed(6),
       odds_brier_train: +odds.brierTrain.toFixed(6),
+      odds_auc_base_heldout: +odds.baseAucHold.toFixed(6),
+      odds_brier_base_heldout: +odds.baseBrierHold.toFixed(6),
+      odds_auc_extended_heldout: +odds.extAucHold.toFixed(6),
+      odds_brier_extended_heldout: +odds.extBrierHold.toFixed(6),
       odds_positives: odds.positives,
       odds_negatives: odds.negatives,
       odds_evidence: odds.evidence,
+      odds_model_kept: odds.kept,
       momentum_test: `${momentumNote} (fold-miss A/B: ${momTest.a.toFixed(2)}/${momTest.b.toFixed(2)} vs base ${baseTest.a.toFixed(2)}/${baseTest.b.toFixed(2)})`,
       age_test: `${ageNote} (fold-miss A/B: ${ageTest.a.toFixed(2)}/${ageTest.b.toFixed(2)} vs base ${baseTest.a.toFixed(2)}/${baseTest.b.toFixed(2)})`,
       ledger_total: ledgerTotal,
@@ -1159,6 +1254,9 @@ export function buildRadar(snapshot: Snapshot): RadarBuild {
 
   process.stdout.write(
     `token radar: ${comps.length} comparables, huber slope ${huber.slope.toFixed(4)}±${huber.se.toFixed(4)}, LOO miss ${loo.toFixed(2)}%, held-out A/B ${keptMissA.toFixed(2)}%/${keptMissB.toFixed(2)}% (baseline ${ho.baseA.toFixed(2)}%/${ho.baseB.toFixed(2)}%) kept=${keptModelName}\n` +
+    `token radar: odds BASE  AUC hold/train ${odds.baseAucHold.toFixed(3)}/${odds.baseAucTrain.toFixed(3)} Brier hold/train ${odds.baseBrierHold.toFixed(3)}/${odds.baseBrierTrain.toFixed(3)} (3 features)\n` +
+    `token radar: odds EXT   AUC hold/train ${odds.extAucHold.toFixed(3)}/${odds.extAucTrain.toFixed(3)} Brier hold/train ${odds.extBrierHold.toFixed(3)}/${odds.extBrierTrain.toFixed(3)} (+category-signal,momentum,age<365d,tvl<$50M)\n` +
+    `token radar: odds KEPT  ${odds.kept}\n` +
     `token radar: odds AUC hold/train ${odds.aucHold.toFixed(3)}/${odds.aucTrain.toFixed(3)} Brier ${odds.brierHold.toFixed(3)}/${odds.brierTrain.toFixed(3)} (${odds.positives}+ / ${odds.negatives}-)\n` +
     `token radar: ${momentumNote}\n` +
     `token radar: ${ageNote}\n` +
