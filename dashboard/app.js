@@ -7,41 +7,20 @@ const m = document.getElementById('headMeta');
 if (m) m.textContent = msg;
 }
 if (!D || !Array.isArray(D.rows)) { fatal('Missing data.js. Run the radar to generate it.'); return; }
-const esc = (s) => String(s == null ? '' : s)
-.replace(/&/g, '&amp;')
-.replace(/</g, '&lt;')
-.replace(/>/g, '&gt;')
-.replace(/"/g, '&quot;')
-.replace(/'/g, '&#39;');
+const esc = (s) => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const fmtUsd = (n) => {
 if (n == null || !Number.isFinite(n)) return 'n/a';
-const a = Math.abs(n);
-const s = n < 0 ? '-' : '';
-if (a >= 1e12) return s + '$' + (a / 1e12).toFixed(2) + 'T';
-if (a >= 1e9) return s + '$' + (a / 1e9).toFixed(2) + 'B';
-if (a >= 1e6) return s + '$' + (a / 1e6).toFixed(1) + 'M';
-if (a >= 1e3) return s + '$' + Math.round(a).toLocaleString('en-US');
-return s + '$' + a.toFixed(2);
+const a = Math.abs(n), s = n < 0 ? '-' : '';
+if (a >= 1e12) return s+'$'+(a/1e12).toFixed(2)+'T';
+if (a >= 1e9) return s+'$'+(a/1e9).toFixed(2)+'B';
+if (a >= 1e6) return s+'$'+(a/1e6).toFixed(1)+'M';
+if (a >= 1e3) return s+'$'+Math.round(a).toLocaleString('en-US');
+return s+'$'+a.toFixed(2);
 };
-const fmtUsdExact = (n) => {
-if (n == null || !Number.isFinite(n)) return 'n/a';
-return '$' + Math.round(n).toLocaleString('en-US');
-};
-const fmtNum = (n, d) => {
-if (n == null || !Number.isFinite(n)) return 'n/a';
-return Number(n).toFixed(d == null ? 2 : d);
-};
-const fmtPct = (n, d) => {
-if (n == null || !Number.isFinite(n)) return 'n/a';
-const v = Number(n).toFixed(d == null ? 2 : d);
-return (n > 0 ? '+' : '') + v + '%';
-};
-const fmtAge = (days) => {
-if (days == null || !Number.isFinite(days)) return 'unknown age';
-if (days < 365) return days + 'd';
-const y = days / 365;
-return y.toFixed(y >= 10 ? 1 : 1) + 'y (' + days + 'd)';
-};
+const fmtUsdExact = (n) => (n == null || !Number.isFinite(n)) ? 'n/a' : '$'+Math.round(n).toLocaleString('en-US');
+const fmtNum = (n, d) => (n == null || !Number.isFinite(n)) ? 'n/a' : Number(n).toFixed(d == null ? 2 : d);
+const fmtPct = (n, d) => { if (n == null || !Number.isFinite(n)) return 'n/a'; const v=Number(n).toFixed(d==null?2:d); return (n>0?'+':'')+v+'%'; };
+const fmtAge = (days) => { if (days == null || !Number.isFinite(days)) return 'unknown age'; if (days < 365) return days+'d'; const y=days/365; return y.toFixed(1)+'y ('+days+'d)'; };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const evBySlug = new Map();
 for (const e of ((D.evidence && D.evidence.rows) || [])) evBySlug.set(e.slug, e);
@@ -63,7 +42,7 @@ const liveEv = (D.evidence && D.evidence.live) || [];
 const comparables = (D.evidence && D.evidence.comparables) || [];
 const headMeta = document.getElementById('headMeta');
 if (headMeta) {
-headMeta.textContent = 'DeFiLlama snapshot ' + asOf + ' · ' + (V.ledger_total || (D.board_size + D.live_size)) + ' protocols · ' + D.board_size + ' ranked · refitted in your browser · 0 protocol names in the code';
+headMeta.textContent = 'DeFiLlama '+asOf+' · '+(V.ledger_total||(D.board_size+D.live_size))+' protocols · '+D.board_size+' ranked · refit in browser · 0 names in code';
 }
 const PANELS = {
 board: 'panel-board',
@@ -380,7 +359,7 @@ blocks.push(block('Size curve (comparables)', '<div class="kv">'
 + kvRow('Held-out miss (A fit → B test)', fmtNum(V.heldout_miss_a_pct, 4) + '% (baseline ' + fmtNum(V.baseline_heldout_miss_a_pct, 4) + '%)')
 + kvRow('Held-out miss (B fit → A test)', fmtNum(V.heldout_miss_b_pct, 4) + '% (baseline ' + fmtNum(V.baseline_heldout_miss_b_pct, 4) + '%)')
 + kvRow('Multiple clamp', fmtNum(m.multiple_floor, 2) + 'x – ' + fmtNum(m.multiple_ceiling, 2) + 'x')
-+ '</div><p class="card-note">The size curve is fit on live comparables (token trades, mcap &gt; 0, TVL ≥ $10M). Held-out misses are deterministic 50/50 slug-hash splits. The curve is kept only if it beats the plain median-multiple baseline on both held-out halves.</p>'));
++ '</div><p class="card-note">Fit on live comparables (token trades, mcap&gt;0, TVL≥$10M). 50/50 held-out splits; kept only if it beats median-multiple baseline on both.</p>'));
 const oddsModelLabel = V.odds_model_kept ? ('Logistic regression (standardized features), 2,000 gradient steps, lr 0.1, L2 0.1 — ' + esc(V.odds_model_kept)) : 'Logistic regression (standardized log TVL, age years, chain count), 2,000 gradient steps, lr 0.1, L2 0.1';
 const baseOdds = (V.odds_auc_base_heldout != null) ? (' · base 3-feature AUC hold ' + fmtNum(V.odds_auc_base_heldout, 4) + ' / Brier ' + fmtNum(V.odds_brier_base_heldout, 4)) : '';
 const extOdds = (V.odds_auc_extended_heldout != null) ? (' · extended AUC hold ' + fmtNum(V.odds_auc_extended_heldout, 4) + ' / Brier ' + fmtNum(V.odds_brier_extended_heldout, 4)) : '';
@@ -392,11 +371,11 @@ blocks.push(block('Token-odds model', '<div class="kv">'
 + kvRow('Model comparison', 'held-out first: ' + esc(baseOdds.replace(/^ · /,'')) + esc(extOdds), true)
 + kvRow('Evidence', esc(V.odds_evidence || ''), true)
 + kvRow('Odds multiplier', '0.5 + 0.5 × odds (bounds the discount; never zeroes a protocol)')
-+ '</div><p class="card-note">The odds model estimates P(a peer cohort records a token) from snapshot features only. Extended features (category token-rate signal shrunk n/(n+20), 7d momentum clamp, age&lt;365d, TVL&lt;$50M) are tested against the base 3-feature model on the same deterministic 30% held-out split and kept only if held-out AUC is not worse.</p>'));
++ '</div><p class="card-note">P(token recorded) from snapshot features. Extended features tested vs base on same 30% held-out split; kept only if held-out AUC not worse.</p>'));
 blocks.push(block('Tested, not used / kept', '<div class="kv">'
 + kvRow('7-day momentum', esc(V.momentum_test || ''), true)
 + kvRow('No-token age', esc(V.age_test || ''), true)
-+ '</div><p class="card-note">Each candidate term was tested on the same deterministic held-out folds. A term is kept only if it improves miss on both folds; otherwise it is reported and not applied.</p>'));
++ '</div><p class="card-note">Tested on same held-out folds; kept only if it improves miss on both.</p>'));
 blocks.push(block('Ledger & coverage', '<div class="kv">'
 + kvRow('Total snapshot protocols', esc(String(V.ledger_total == null ? '' : V.ledger_total)))
 + kvRow('Ranked (pre-token)', esc(String(V.ledger_ranked == null ? '' : V.ledger_ranked)))
@@ -414,9 +393,9 @@ const catRows = ((D.evidence && D.evidence.categories) || []).map((c) => (
 + '<td class="muted">' + esc(c.p25_p75 || '') + '</td>'
 + '</tr>'
 )).join('');
-blocks.push('<section class="card card-pad model-block" style="grid-column:1/-1"><h3 class="card-title">Category shrinkage</h3>'
-+ '<div class="table-scroll"><table class="data-table"><thead><tr><th>Category</th><th class="num">n</th><th class="num">Shrink (log10)</th><th>Held-out predicted cap P25–P75</th></tr></thead><tbody>' + catRows + '</tbody></table></div>'
-+ '<p class="card-note">Category residual = mean(log10 actual mcap − size-curve log10 prediction) over comparables in the category, shrunk by n/(n+20) toward 0. It nudges the size-curve prediction, it does not override it.</p></section>');
+blocks.push('<section class="card card-pad model-block"><h3 class="card-title">Category shrinkage</h3>'
++ '<div class="table-scroll"><table class="data-table compact-table"><thead><tr><th>Category</th><th class="num">n</th><th class="num">Shrink</th><th>P25–P75</th></tr></thead><tbody>' + catRows + '</tbody></table></div>'
++ '<p class="card-note">Residual mean (log10 actual−pred), shrunk n/(n+20) toward 0.</p></section>');
 mGrid.innerHTML = blocks.join('');
 }
 function nearestPeers(ev, limit) {
@@ -446,8 +425,8 @@ return String(Math.round(v));
 function svgSizeCurve(ev) {
 const comps = comparables.filter((c) => c.tvl_usd > 0 && c.mcap_usd > 0);
 if (comps.length === 0) return '<p class="muted">No comparable data.</p>';
-const W = 760, H = 320;
-const pad = { l: 58, r: 24, t: 18, b: 42 };
+const W = 760, H = 300;
+const pad = { l: 54, r: 18, t: 14, b: 34 };
 const xs = comps.map((c) => Math.log10(c.tvl_usd));
 const ys = comps.map((c) => Math.log10(c.mcap_usd));
 const curX = Math.log10(Math.max(1, ev.tvl_usd));
@@ -547,7 +526,7 @@ if (dMeta) {
 const ageText = fmtAge(row.age_days);
 const rankRange = ev ? (ev.rank_low + '–' + ev.rank_high) : (row.rank + '–' + row.rank);
 const bootN = (ev && ev.bootstrap_percentiles) ? 200 : 200;
-dMeta.textContent = '#' + row.rank + ' of ' + D.board_size + ' by implied value · rank ' + rankRange + ' in ' + bootN + ' bootstrap refits · records no token · age ' + ageText;
+dMeta.textContent = '#'+row.rank+' of '+D.board_size+' · rank '+rankRange+' ('+bootN+' bootstraps) · no token · age '+ageText;
 }
 const dImplied = document.getElementById('dImplied');
 const dImpliedSub = document.getElementById('dImpliedSub');
@@ -560,7 +539,7 @@ const p10 = ev && ev.bootstrap_percentiles ? ev.bootstrap_percentiles.p10 : row.
 const p50 = ev && ev.bootstrap_percentiles ? ev.bootstrap_percentiles.p50 : row.rank;
 const p90 = ev && ev.bootstrap_percentiles ? ev.bootstrap_percentiles.p90 : row.rank;
 const oddsText = oddsPct == null ? 'n/a' : oddsPct.toFixed(1) + '%';
-dImpliedSub.textContent = 'if it launches +' + oddsText + ' · P25–P75 rank range shown below · P10–P90 rank ' + p10 + '–' + p90 + ' · recomputed in this browser';
+dImpliedSub.textContent = 'if launches +'+oddsText+' · P25–P75 rank below · P10–P90 '+p10+'–'+p90+' · recomputed in browser';
 }
 if (dRanges) {
 if (ev && ev.bootstrap_percentiles) {
@@ -587,7 +566,7 @@ const dChartCaption = document.getElementById('dChartCaption');
 if (dChart) dChart.innerHTML = ev ? svgSizeCurve(ev) : '<p class="muted">No evidence row.</p>';
 if (dChartCaption) {
 if (ev) {
-dChartCaption.textContent = 'Gray dots are live comparables (same-category dots darker). The line is the huber log-log size curve (slope ' + fmtNum(ev.size_curve_slope, 4) + ' ± ' + fmtNum(ev.size_curve_se, 4) + ' SE). The shaded band shows P25–P75 residuals. The red dot is this protocol’s category-adjusted position; the hollow dot is the raw curve fit before category shrinkage.';
+dChartCaption.textContent = 'Gray=live comparables (same-cat darker). Line=huber log-log fit (slope '+fmtNum(ev.size_curve_slope,4)+'±'+fmtNum(ev.size_curve_se,4)+' SE). Band=P25–P75 residuals. Red=category-adjusted; hollow=raw fit.';
 } else {
 dChartCaption.textContent = '';
 }
@@ -622,53 +601,24 @@ const afterOdds = valueIfLaunch * oddsMult;
 const implied = ev.implied_value_usd;
 const rc = recomputeImplied(ev);
 const steps = [
-{
-label: 'TVL',
-value: fmtUsdExact(tvl),
-note: 'Observed TVL from the snapshot (DeFiLlama).',
-evidence: 'snapshot tvl_usd = ' + fmtUsd(tvl)
-},
-{
-label: '× size curve',
-value: '× ' + fmtNum(sizeMult, 4) + ' → ' + fmtUsd(fitMcap),
-note: 'Huber log-log fit on ' + esc(String(V.comparables_n || '')) + ' live comparables (log10 mcap ~ slope · log10 TVL + intercept).',
-evidence: 'slope ' + fmtNum(slope, 4) + ' ± ' + fmtNum(se, 4) + ' SE · LOO miss ' + fmtNum(V.loo_median_miss_pct, 2) + '% · held-out ' + fmtNum(V.heldout_miss_a_pct, 2) + '% / ' + fmtNum(V.heldout_miss_b_pct, 2) + '%'
-},
-{
-label: '× category shrink',
-value: '× ' + fmtNum(shrinkFactor, 4) + ' → ' + fmtUsd(afterCat),
-note: 'Category residual (mean log10 residual, shrunk by n/(n+20) toward 0) applied to the size-curve prediction.',
-evidence: 'category=' + esc(ev.category) + ' · n=' + esc(String(ev.category_n)) + ' · shrink ' + (shrink >= 0 ? '+' : '') + fmtNum(shrink, 4) + ' log10 · held-out P25–P75 ' + esc(ev.category_p25_p75 || 'n/a')
-},
-{
-label: '= value if a token launches',
-value: fmtUsd(valueIfLaunch),
-note: 'Size-curve prediction adjusted by the category shrink. This is the modeled market-cap value if a token launches (before token-odds discount).',
-evidence: '10^(' + fmtNum(ev.size_curve_log10, 4) + ' + ' + fmtNum(ev.category_shrink_log10, 4) + ') = ' + fmtUsd(valueIfLaunch)
-},
-{
-label: '× token odds',
-value: '× ' + fmtNum(oddsMult, 4) + ' → ' + fmtUsd(afterOdds),
-note: 'Odds that a peer cohort records a token, from a logistic model (snapshot features only). Multiplier = 0.5 + 0.5 × odds (discount, never zero).',
-evidence: (V.odds_evidence ? esc(V.odds_evidence) : ('odds ' + fmtNum(odds * 100, 2) + '% · Brier ' + fmtNum(V.odds_brier_heldout, 3) + '/' + fmtNum(V.odds_brier_train, 3) + ' · AUC ' + fmtNum(V.odds_auc_heldout, 3) + '/' + fmtNum(V.odds_auc_train, 3)))
-},
-{
-label: '= implied value',
-value: fmtUsdExact(implied) + ' (recomputed ' + fmtUsdExact(rc.implied) + ')',
-note: 'Final implied value used for ranking, after bounds. Rank range comes from 200 bootstrap refits of the size curve.',
-evidence: 'rank #' + ev.rank + ' · rank ' + ev.rank_low + '–' + ev.rank_high + ' in 200 bootstrap refits · P10/P50/P90 ' + ev.bootstrap_percentiles.p10 + '/' + ev.bootstrap_percentiles.p50 + '/' + ev.bootstrap_percentiles.p90
-}
+{ label: 'TVL', value: fmtUsdExact(tvl), note: 'Observed TVL from snapshot (DeFiLlama).', evidence: 'snapshot tvl_usd = ' + fmtUsd(tvl) },
+{ label: '× size curve', value: '× ' + fmtNum(sizeMult, 4) + ' → ' + fmtUsd(fitMcap), note: 'Huber log-log fit on ' + String(V.comparables_n || '') + ' live comparables.', evidence: 'slope ' + fmtNum(slope, 4) + ' ± ' + fmtNum(se, 4) + ' SE · LOO ' + fmtNum(V.loo_median_miss_pct, 2) + '% · holdout ' + fmtNum(V.heldout_miss_a_pct, 2) + '%/' + fmtNum(V.heldout_miss_b_pct, 2) + '%' },
+{ label: '× category shrink', value: '× ' + fmtNum(shrinkFactor, 4) + ' → ' + fmtUsd(afterCat), note: 'Category residual (mean log10 residual, shrunk n/(n+20) toward 0).', evidence: 'cat=' + esc(ev.category) + ' n=' + String(ev.category_n) + ' shrink ' + (shrink >= 0 ? '+' : '') + fmtNum(shrink, 4) + ' log10 · P25–P75 ' + esc(ev.category_p25_p75 || 'n/a') },
+{ label: '= value if launches', value: fmtUsd(valueIfLaunch), note: 'Size-curve prediction adjusted by category shrink (before token-odds discount).', evidence: '10^(' + fmtNum(ev.size_curve_log10, 4) + ' + ' + fmtNum(ev.category_shrink_log10, 4) + ') = ' + fmtUsd(valueIfLaunch) },
+{ label: '× token odds', value: '× ' + fmtNum(oddsMult, 4) + ' → ' + fmtUsd(afterOdds), note: 'Odds of a peer cohort recording a token (logistic, snapshot features). Multiplier 0.5 + 0.5×odds.', evidence: (V.odds_evidence ? esc(V.odds_evidence) : ('odds ' + fmtNum(odds * 100, 2) + '% · Brier ' + fmtNum(V.odds_brier_heldout, 3) + '/' + fmtNum(V.odds_brier_train, 3) + ' · AUC ' + fmtNum(V.odds_auc_heldout, 3) + '/' + fmtNum(V.odds_auc_train, 3))) },
+{ label: '= implied value', value: fmtUsdExact(implied), note: 'Final implied value used for ranking, after bounds. Rank range from 200 bootstrap refits.', evidence: 'rank #' + ev.rank + ' · range ' + ev.rank_low + '–' + ev.rank_high + ' · P10/P50/P90 ' + ev.bootstrap_percentiles.p10 + '/' + ev.bootstrap_percentiles.p50 + '/' + ev.bootstrap_percentiles.p90 + ' · recomputed in browser ' + fmtUsdExact(rc.implied) }
 ];
-dChain.innerHTML = '<div class="chain-steps">' + steps.map((s, i) => (
-'<div class="chain-step">'
-+ '<div class="chain-step-num">' + (i + 1) + '</div>'
-+ '<div class="chain-step-body">'
-+ '<div class="chain-step-head"><span class="chain-step-label">' + esc(s.label) + '</span><span class="chain-step-value">' + s.value + '</span></div>'
-+ '<div class="chain-step-note">' + s.note + '</div>'
-+ '<div class="chain-step-evidence">' + s.evidence + '</div>'
-+ '</div>'
-+ '</div>'
-)).join('') + '</div>';
+dChain.innerHTML = '<div class="table-scroll"><table class="data-table steps-table compact-table">'
++ '<thead><tr><th>Step</th><th>Value</th><th>Note</th><th>Evidence</th></tr></thead><tbody>'
++ steps.map((s) => (
+'<tr>'
++ '<td class="step-label">' + esc(s.label) + '</td>'
++ '<td class="step-value">' + esc(s.value) + '</td>'
++ '<td class="step-note"><span class="clamp2" title="' + esc(s.note) + '">' + esc(s.note) + '</span></td>'
++ '<td class="step-evidence"><span class="clamp2" title="' + esc(s.evidence.replace(/<[^>]+>/g, ' ')) + '">' + s.evidence + '</span></td>'
++ '</tr>'
+)).join('')
++ '</tbody></table></div>';
 if (dTested) {
 const parts = [];
 if (V.momentum_test) parts.push('<div class="tested-item"><span class="tested-label">Tested, not used</span> ' + esc(V.momentum_test) + '</div>');
@@ -746,16 +696,8 @@ else { verdict = 'MARGINAL'; cls = 'verdict-marginal'; }
 dVerdictBadge.textContent = verdict;
 dVerdictBadge.className = 'verdict-badge ' + cls;
 const netPerHourText = (netPerHour >= 0 ? '+' : '−') + '$' + Math.abs(netPerHour).toFixed(2) + '/hr';
-const modelledDrop = (function(){
-  const t = String(f.exit_trigger || '');
-  const m = t.match(/below\s+(-?\d+(?:\.\d+)?)%\s+\(([^)]+)\)/);
-  if (m) return 'Modelled drop: ' + m[1] + '% 7d stress threshold (' + m[2] + ').';
-  return 'Modelled drop: ' + t;
-})();
-dVerdictText.textContent = verdict + ' vs T-bill carry. Ref $10k / ' + f.horizon_weeks + 'w: horizon cost $' + horizonCost.toFixed(2)
-+ ' + T-bill carry $' + tbillCarry.toFixed(2) + ' = $' + totalDrag.toFixed(2) + ' drag. Break-even drop share ' + breakEvenPct.toFixed(2)
-+ '% of deposit. Base case (5% drop share) net ' + (baseNet >= 0 ? '+' : '−') + '$' + Math.abs(baseNet).toFixed(2)
-+ ' (' + netPerHourText + ' hands-on). ' + modelledDrop + ' Not financial advice; uses snapshot-implied costs only.';
+const modelledDrop=(function(){const t=String(f.exit_trigger||'');const m=t.match(/below\s+(-?\d+(?:\.\d+)?)%\s+\(([^)]+)\)/);return m?('Modelled drop: '+m[1]+'% 7d ('+m[2]+').'):('Modelled drop: '+t);})();
+dVerdictText.textContent = verdict+' vs T-bill. Ref $10k/'+f.horizon_weeks+'w: cost $'+horizonCost.toFixed(2)+' + carry $'+tbillCarry.toFixed(2)+' = $'+totalDrag.toFixed(2)+' drag. Break-even '+breakEvenPct.toFixed(2)+'%. Base (5% drop) net '+(baseNet>=0?'+':'−')+'$'+Math.abs(baseNet).toFixed(2)+' ('+netPerHourText+'). '+modelledDrop+' Snapshot-implied costs only.';
 }
 function renderFarmSteps(row, ev) {
 const dFarmSteps = document.getElementById('dFarmSteps');
@@ -776,8 +718,8 @@ dFarmSteps.innerHTML = steps.map((s) => (
 '<tr>'
 + '<td class="num">' + esc(String(s.step)) + '</td>'
 + '<td class="nowrap">' + esc(s.when) + '</td>'
-+ '<td>' + esc(s.what) + '</td>'
-+ '<td>' + esc(s.cost) + '</td>'
++ '<td class="farm-what"><span class="clamp2" title="' + esc(s.what) + '">' + esc(s.what) + '</span></td>'
++ '<td class="farm-cost"><span class="clamp2" title="' + esc(s.cost) + '">' + esc(s.cost) + '</span></td>'
 + '<td class="nowrap">' + esc(s.hands_on) + '</td>'
 + '<td class="num">' + esc(String(s.tx_count)) + '</td>'
 + '</tr>'
@@ -830,11 +772,11 @@ const modelledDropLine = dropMatch
   ? ('Modelled drop: ' + dropMatch[1] + '% 7d stress threshold (' + dropMatch[2] + ').')
   : ('Modelled drop: ' + String(f.exit_trigger || 'n/a'));
 items.push(modelledDropLine);
-items.push('Break-even drop share (net of horizon cost + T-bill carry, $10k ref): ' + breakEvenPct.toFixed(3) + '% of deposit (= $' + totalDrag.toFixed(2) + ' on $10,000 over ' + f.horizon_weeks + ' weeks).');
+items.push('Break-even ($10k ref, net of cost+carry): '+breakEvenPct.toFixed(3)+'% (= $'+totalDrag.toFixed(2)+' / '+f.horizon_weeks+'w).');
 items.push('Horizon cost: $' + f.horizon_cost_usd.toFixed(2) + ' (gas $' + fmtNum(f.gas_per_tx_usd, 2) + '/tx on ' + f.cheapest_chain + ', ' + f.horizon_weeks + ' weeks, incl. protocol/swap fees).');
-items.push('T-bill carry foregone (4.8% ann., $10k, ' + f.horizon_weeks + 'w): $' + tbillCarry.toFixed(2) + '.');
-items.push('Sensitivity table shows net after horizon cost + T-bill carry opportunity (not principal risk). Negative cells mean the airdrop share does not cover costs/carry.');
-items.push('Exit trigger: ' + f.exit_trigger);
+items.push('T-bill carry foregone (4.8% ann., $10k, '+f.horizon_weeks+'w): $'+tbillCarry.toFixed(2)+'.');
+items.push('Table = net after horizon cost + T-bill carry (not principal risk). Negative = share does not cover drag.');
+items.push('Exit trigger: '+f.exit_trigger);
 dBreakList.innerHTML = items.map((t) => '<li>' + esc(t) + '</li>').join('');
 }
 function renderDetailLedgerStrip(row) {

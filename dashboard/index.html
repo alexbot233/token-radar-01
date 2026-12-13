@@ -28,7 +28,8 @@
 <main>
 <!-- DETAIL (cover) -->
 <section class="tab-panel" id="panel-detail">
-<div class="detail-head">
+<div class="detail-grid">
+<div class="detail-head detail-row1">
 <div class="detail-title-block">
 <p class="eyebrow">Protocol dossier</p>
 <h1 class="proto-name" id="dName"></h1>
@@ -43,18 +44,19 @@
 <p class="verified"><span aria-hidden="true">✓</span> recomputed in this browser</p>
 </div>
 </div>
-<div class="grid-2">
-<section class="card">
+
+<section class="card detail-row2-left">
 <h2 class="card-title">How the figure is made</h2>
-<p class="card-intro">Each step is derived from the snapshot. The running figure is shown after every operation; the evidence column shows the source of that step.</p>
+<p class="card-intro">Each step is derived from the snapshot. Running figure shown after every operation; evidence shows the source.</p>
 <div class="chain" id="dChain"></div>
 <div class="tested-note" id="dTested"></div>
 </section>
-<section class="card">
+
+<section class="card detail-row2-right">
 <h2 class="card-title">Nearest priced peers — what the market pays for protocols like this</h2>
-<p class="card-intro">Same-category live tokens with market caps, compared to the leave-one-out model prediction for that protocol shape.</p>
+<p class="card-intro">Same-category live tokens with market caps, compared to the leave-one-out model prediction.</p>
 <div class="table-scroll">
-<table class="data-table peers-table">
+<table class="data-table peers-table compact-table">
 <thead>
 <tr>
 <th>Token</th>
@@ -69,15 +71,16 @@
 <tbody id="dPeers"></tbody>
 </table>
 </div>
-<p class="footnote">Held-out model = leave-one-out prediction (the model was refit without that peer in the same fold logic used for validation). Miss is <span class="mono">|held-out prediction ÷ actual market cap − 1|</span>.</p>
+<p class="footnote">Held-out model = leave-one-out prediction (refit without that peer in the same fold logic). Miss = <span class="mono">|held-out prediction ÷ actual market cap − 1|</span>.</p>
 </section>
-</div>
-<section class="card card-wide">
+
+<section class="card detail-row3-left">
 <h2 class="card-title">On the size curve</h2>
 <div class="chart-wrap" id="dChart"></div>
 <p class="chart-caption" id="dChartCaption"></p>
 </section>
-<section class="card card-wide">
+
+<section class="card detail-row3-right">
 <h2 class="card-title">Farm verdict</h2>
 <div class="verdict-row">
 <span class="verdict-badge" id="dVerdictBadge"></span>
@@ -87,15 +90,16 @@
 <div class="sens-block">
 <p class="sens-title">Sensitivity — net after T-bill by drop share and deposit</p>
 <div class="table-scroll">
-<table class="sens-table" id="dSensTable"></table>
+<table class="sens-table compact-table" id="dSensTable"></table>
 </div>
 </div>
 <ul class="break-list" id="dBreakList"></ul>
 </section>
-<section class="card card-wide">
+
+<section class="card detail-row4">
 <h2 class="card-title">Farm plan — <span id="dFarmCount"></span> steps · Costed on <span id="dFarmChain"></span></h2>
 <div class="table-scroll">
-<table class="data-table farm-table">
+<table class="data-table farm-table compact-table">
 <thead>
 <tr>
 <th class="num">Step</th>
@@ -110,11 +114,13 @@
 </table>
 </div>
 </section>
-<section class="card card-wide">
+
+<section class="card detail-row5">
 <h2 class="card-title">Ledger — every protocol accounted for</h2>
 <div class="ledger-strip" id="dLedgerStrip"></div>
 <p class="footnote" id="dLedgerNote"></p>
 </section>
+</div>
 </section>
 <!-- BOARD -->
 <section class="tab-panel" id="panel-board" hidden>
